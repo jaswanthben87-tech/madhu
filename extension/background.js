@@ -1,4 +1,4 @@
-const DEFAULT_SERVER = "https://scan-lime.vercel.app";
+const DEFAULT_SERVER = "https://server-fon1.vercel.app";
 const runningTabs = new Set();
 const recentTriggers = new Map();
 
