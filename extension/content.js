@@ -10,6 +10,7 @@
 
   function ensurePanel() {
     if (host?.isConnected) return;
+    document.getElementById("ask-gemini-autoscan-host")?.remove();
     host = document.createElement("div");
     host.id = "ask-gemini-autoscan-host";
     host.style.cssText = "all:initial;position:fixed;z-index:2147483647;right:20px;bottom:20px;";
@@ -42,6 +43,20 @@
     head.addEventListener("pointerdown", e => { if (e.target.closest("button")) return; const r=host.getBoundingClientRect(); drag={x:e.clientX-r.left,y:e.clientY-r.top}; head.setPointerCapture(e.pointerId); });
     head.addEventListener("pointermove", e => { if(!drag)return; host.style.left=Math.max(0,Math.min(innerWidth-host.offsetWidth,e.clientX-drag.x))+"px"; host.style.top=Math.max(0,Math.min(innerHeight-45,e.clientY-drag.y))+"px"; host.style.right="auto"; host.style.bottom="auto"; });
     head.addEventListener("pointerup", () => drag=null);
+  }
+
+  function formatExtensionError(error, fallback) {
+    const msg = error?.message || "";
+    if (!chrome.runtime?.id || /extension context invalidated/i.test(msg)) {
+      return "Extension was reloaded. Refresh this webpage (F5) once and scan again.";
+    }
+    if (error?.name === "AbortError") {
+      return "Request timed out after 90 seconds. Check the server and retry.";
+    }
+    if (msg.includes("Failed to fetch")) {
+      return `Cannot reach backend at ${currentServer}. Check Server Settings or start the local server, then retry.`;
+    }
+    return msg || fallback;
   }
 
   function setCfgMessage(text, isError = false) {
@@ -105,7 +120,7 @@
       const data = await chrome.runtime.sendMessage({ type: "AUTOSCAN_GET_SETTINGS" });
       applySettingsSnapshot(data);
     } catch (e) {
-      applySettingsSnapshot({ connected: false, serverUrl: currentServer, error: e?.message || "Could not load settings." });
+      applySettingsSnapshot({ connected: false, serverUrl: currentServer, error: formatExtensionError(e, "Could not load settings.") });
     }
   }
 
@@ -119,8 +134,9 @@
       applySettingsSnapshot({ ...data, connected: Boolean(data?.ok) });
       setCfgMessage(data?.ok ? `Connected to ${data.serverUrl}.` : (data?.error || "Server check failed."), !data?.ok);
     } catch (e) {
-      applySettingsSnapshot({ connected: false, error: e?.message || "Connection test failed." });
-      setCfgMessage(e?.message || "Connection test failed.", true);
+      const msg = formatExtensionError(e, "Connection test failed.");
+      applySettingsSnapshot({ connected: false, error: msg });
+      setCfgMessage(msg, true);
     } finally {
       $("#cfgTest").disabled = false;
     }
@@ -149,8 +165,9 @@
       applySettingsSnapshot(data);
       setCfgMessage(data.connected ? "Server settings saved and applied." : "Server URL saved locally (start backend to apply model/key).");
     } catch (e) {
-      applySettingsSnapshot({ connected: false, error: e?.message || "Save failed." });
-      setCfgMessage(e?.message || "Save failed.", true);
+      const msg = formatExtensionError(e, "Save failed.");
+      applySettingsSnapshot({ connected: false, error: msg });
+      setCfgMessage(msg, true);
     } finally {
       $("#cfgSave").disabled = false;
     }
@@ -207,7 +224,7 @@
       const data = await chrome.runtime.sendMessage({type:"AUTOSCAN_PROCESS", server:currentServer, image:screenshot, domText, firstOnly:$("#firstOnly").checked});
       if(!data?.ok) throw new Error(data?.error || "Backend request failed.");
       render(data.result);
-    } catch(e) { showError(e.name==="AbortError"?"Request timed out after 90 seconds. Check the server and retry.":(e.message.includes("Failed to fetch")?`Cannot reach backend at ${currentServer}. Check Server Settings or start the local server, then retry.`:e.message||"Unexpected scan error.")); }
+    } catch(e) { showError(formatExtensionError(e, "Unexpected scan error.")); }
   }
   function extractCodeContext() {
     try {

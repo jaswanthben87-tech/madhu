@@ -2,8 +2,12 @@
   if (window.__askGeminiAutoScanShortcuts && chrome.runtime?.id) return;
   window.__askGeminiAutoScanShortcuts = true;
 
-  window.addEventListener("keydown", (e) => {
-    if (e.repeat || !chrome.runtime?.id) return;
+  const onKeyDown = (e) => {
+    if (!chrome.runtime?.id) {
+      window.removeEventListener("keydown", onKeyDown, true);
+      return;
+    }
+    if (e.repeat) return;
     const key = (e.key || "").toLowerCase();
     const isScanKey = e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey &&
       (e.code === "KeyX" || key === "x");
@@ -21,5 +25,7 @@
       e.stopImmediatePropagation();
       chrome.runtime.sendMessage({ type: "AUTOSCAN_TRIGGER_TOGGLE" }).catch(() => {});
     }
-  }, true);
+  };
+
+  window.addEventListener("keydown", onKeyDown, true);
 })();
