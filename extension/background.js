@@ -87,7 +87,7 @@ async function startScan(targetTab) {
 
     // Hide any existing AutoScan overlay before capturing so it never obscures the question.
     await chrome.tabs.sendMessage(tab.id, { type: "AUTOSCAN_HIDE_FOR_CAPTURE" }, { frameId: 0 }).catch(() => {});
-    const screenshot = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 85 });
+    const screenshot = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 65 });
     try {
       await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["content.js"] });
     } catch (e) {
@@ -141,7 +141,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       try {
         const tab = sender.tab;
         if (!tab?.id || !tab.windowId) throw new Error("The active tab is unavailable. Press Alt+X again.");
-        const screenshot = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 85 });
+        const screenshot = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 65 });
         sendResponse({ screenshot });
       } catch (e) { sendResponse({ error: e?.message || "Screenshot capture failed." }); }
     })();

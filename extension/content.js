@@ -281,12 +281,12 @@
         if (text.length > 1 && text.length < 1200 && !seen.has(text)) {
           seen.add(text);
           lines.push(text);
-          if (lines.length >= 120) break;
+          if (lines.length >= 80) break;
         }
       }
       const codeSection = extractCodeContext();
       if (codeSection) lines.push(codeSection);
-      return lines.join("\n").slice(0, 12000);
+      return lines.join("\n").slice(0, 6000);
     } catch { return ""; }
   }
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {

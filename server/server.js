@@ -42,16 +42,17 @@ async function runLocalOcr(imageBuffer) {
   return (data.text || "").trim();
 }
 const DEFAULT_FALLBACK_MODELS = [
-  "gemini-4-hydrogen",
-  "gemini-3.6-flash",
+  "gemini-3.1-flash-lite",
   "gemini-3.5-flash-lite",
+  "gemini-2.5-flash",
+  "gemini-4-hydrogen",
   "gemini-3-flash-preview",
-  "gemini-flash-latest",
-  "gemini-flash-lite-latest"
+  "gemini-flash-latest"
 ];
-const PRIMARY_MODEL_TIMEOUT_MS = 45000;
-const FALLBACK_MODEL_TIMEOUT_MS = 10000;
+const MODEL_TIMEOUT_MS = 10000;
+const STRICT_PRIMARY_TIMEOUT_MS = 45000;
 const FAST_RACE_COUNT = 3;
+const strictPrimaryMode = String(process.env.GEMINI_STRICT_PRIMARY || "").trim().toLowerCase() === "true";
 const THINKING_LEVEL_MAP = {
   low: ThinkingLevel.LOW,
   medium: ThinkingLevel.MEDIUM,
@@ -102,8 +103,15 @@ function buildModelRequest(candidate, request, signal, timeoutMs) {
     ? { ...request.generationConfig }
     : {};
 
-  if (/^gemini-4-/i.test(candidate) && !baseConfig.thinkingConfig) {
-    baseConfig.thinkingConfig = { thinkingLevel: configuredThinkingLevel };
+  if (!baseConfig.maxOutputTokens) {
+    baseConfig.maxOutputTokens = 1200;
+  }
+  if (!baseConfig.thinkingConfig) {
+    if (/^gemini-4-/i.test(candidate)) {
+      baseConfig.thinkingConfig = { thinkingLevel: configuredThinkingLevel };
+    } else if (/^gemini-2\.5-flash/i.test(candidate)) {
+      baseConfig.thinkingConfig = { thinkingBudget: 0 };
+    }
   }
 
   return {
@@ -112,7 +120,10 @@ function buildModelRequest(candidate, request, signal, timeoutMs) {
     config: {
       ...baseConfig,
       abortSignal: signal,
-      httpOptions: { timeout: timeoutMs }
+      httpOptions: {
+        timeout: timeoutMs,
+        retryOptions: { attempts: 1 }
+      }
     }
   };
 }
@@ -129,9 +140,9 @@ async function generateSingleModel(candidate, request, timeoutMs) {
   }
 }
 
-async function raceModels(candidates, request, timeoutMs = FALLBACK_MODEL_TIMEOUT_MS) {
+async function raceModels(candidates, request, timeoutMs = MODEL_TIMEOUT_MS) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(new Error("Fallback models timed out")), timeoutMs);
+  const timer = setTimeout(() => controller.abort(new Error("Models timed out")), timeoutMs);
   try {
     return await Promise.any(
       candidates.map(async (candidate) => {
@@ -162,12 +173,15 @@ async function generateWithFallback(request) {
   if (!genAI) {
     throw new Error("Missing GEMINI_API_KEY in server environment variables.");
   }
-  const [primaryModel, ...fallbackModels] = getCandidateModels();
-
+  const candidates = getCandidateModels();
   let lastError;
-  if (primaryModel) {
+  let remaining = candidates;
+
+  if (strictPrimaryMode && candidates.length > 0) {
+    const [primaryModel, ...rest] = candidates;
+    remaining = rest;
     try {
-      return await generateSingleModel(primaryModel, request, PRIMARY_MODEL_TIMEOUT_MS);
+      return await generateSingleModel(primaryModel, request, STRICT_PRIMARY_TIMEOUT_MS);
     } catch (error) {
       lastError = error;
       console.warn(`Primary model ${primaryModel} failed (${String(error?.message || "").split("\n")[0]})`);
@@ -175,16 +189,16 @@ async function generateWithFallback(request) {
     }
   }
 
-  const wave1 = fallbackModels.slice(0, FAST_RACE_COUNT);
-  const wave2 = fallbackModels.slice(FAST_RACE_COUNT);
+  const wave1 = remaining.slice(0, FAST_RACE_COUNT);
+  const wave2 = remaining.slice(FAST_RACE_COUNT);
 
   for (let attempt = 0; attempt < 2; attempt++) {
     if (attempt > 0) {
-      await new Promise(resolve => setTimeout(resolve, 1000));
+      await new Promise(resolve => setTimeout(resolve, 400));
     }
     if (wave1.length > 0) {
       try {
-        return await raceModels(wave1, request, FALLBACK_MODEL_TIMEOUT_MS);
+        return await raceModels(wave1, request, MODEL_TIMEOUT_MS);
       } catch (error) {
         lastError = error;
         if (!isRetryableModelError(error)) throw error;
@@ -192,7 +206,7 @@ async function generateWithFallback(request) {
     }
     if (wave2.length > 0 && attempt === 0) {
       try {
-        return await raceModels(wave2, request, FALLBACK_MODEL_TIMEOUT_MS);
+        return await raceModels(wave2, request, MODEL_TIMEOUT_MS);
       } catch (error) {
         lastError = error;
         if (!isRetryableModelError(error)) throw error;
@@ -404,7 +418,7 @@ app.post("/api/autoscan", async (req, res) => {
       "- Multi-select ('Select all that apply' / checkboxes): list ALL correct options clearly (one per line).",
       "- Ordering / Arrange / Drag-and-Drop steps: return the COMPLETE ordered sequence from step 1 to the last step (numbered 1, 2, 3...) with the exact step text.",
       "- Short answer / fill-in-the-blank: give the exact concise answer.",
-      "For each question provide `question`, `options` (array of strings), `explanation` (brief step-by-step verification), and `answer` (string).",
+      "For each question provide `question`, `options` (array of strings), `explanation` (concise 1-2 sentence verification), and `answer` (string).",
       'Return valid JSON only, matching this exact schema: {"questions":[{"question":"...","options":["..."],"explanation":"...","answer":"..."}]}. If no question is detected, return {"questions":[]}.'
     ].join(" ");
 
