@@ -42,9 +42,9 @@ async function runLocalOcr(imageBuffer) {
   return (data.text || "").trim();
 }
 const DEFAULT_FALLBACK_MODELS = [
-  "gemini-3.1-flash-lite",
   "gemini-3.5-flash-lite",
   "gemini-2.5-flash",
+  "gemini-3.1-flash-lite",
   "gemini-4-hydrogen",
   "gemini-3-flash-preview",
   "gemini-flash-latest"
@@ -354,18 +354,33 @@ app.post("/api/scan", async (req, res) => {
 
 app.post("/api/autoscan", async (req, res) => {
   try {
-    const imageData = req.body?.image;
-    if (typeof imageData !== "string" || !/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(imageData)) {
-      return res.status(400).json({ error: "A valid PNG/JPEG screenshot is required. Press Ctrl+Shift+Q and retry." });
-    }
-    const match = imageData.match(/^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/);
-    const mimeType = match[1] === "jpg" ? "image/jpeg" : `image/${match[1]}`;
-    const imageBuffer = Buffer.from(match[2], "base64");
-    if (imageBuffer.length > 6 * 1024 * 1024) return res.status(413).json({ error: "Screenshot is too large. Zoom out or reduce the browser window size, then retry." });
+    const domText = typeof req.body?.domText === "string" ? req.body.domText.slice(0, 6000).trim() : "";
+    const imageData = typeof req.body?.image === "string" ? req.body.image : "";
+    let mimeType = "";
+    let base64Image = "";
+    let imageBuffer = null;
 
-    const domText = typeof req.body?.domText === "string" ? req.body.domText.slice(0, 12000).trim() : "";
-    const ocrText = !isVercel ? (await runLocalOcr(imageBuffer)).slice(0, 14000) : "";
-    if (!isVercel && !ocrText && !domText) return res.status(422).json({ error: "No readable text found. Make the question larger and clearer, then scan again." });
+    if (imageData) {
+      const match = imageData.match(/^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/);
+      if (!match) {
+        return res.status(400).json({ error: "A valid PNG/JPEG screenshot is required. Press Ctrl+Shift+Q and retry." });
+      }
+      mimeType = match[1] === "jpg" ? "image/jpeg" : `image/${match[1]}`;
+      base64Image = match[2];
+      imageBuffer = Buffer.from(base64Image, "base64");
+      if (imageBuffer.length > 6 * 1024 * 1024) {
+        return res.status(413).json({ error: "Screenshot is too large. Zoom out or reduce the browser window size, then retry." });
+      }
+    } else if (domText.length < 20) {
+      return res.status(400).json({ error: "A valid PNG/JPEG screenshot or question text is required. Press Alt+X and retry." });
+    }
+
+    const ocrText = (!isVercel && imageBuffer && domText.length < 40)
+      ? (await runLocalOcr(imageBuffer)).slice(0, 14000)
+      : "";
+    if (!isVercel && !ocrText && !domText) {
+      return res.status(422).json({ error: "No readable text found. Make the question larger and clearer, then scan again." });
+    }
 
     const parseQuestions = (result) => {
       let parsed;
@@ -418,28 +433,29 @@ app.post("/api/autoscan", async (req, res) => {
       "- Multi-select ('Select all that apply' / checkboxes): list ALL correct options clearly (one per line).",
       "- Ordering / Arrange / Drag-and-Drop steps: return the COMPLETE ordered sequence from step 1 to the last step (numbered 1, 2, 3...) with the exact step text.",
       "- Short answer / fill-in-the-blank: give the exact concise answer.",
-      "For each question provide `question`, `options` (array of strings), `explanation` (concise 1-2 sentence verification), and `answer` (string).",
+      "For each question provide `question`, `options` (array of strings), `explanation` (max 15 words), and `answer` (string).",
       'Return valid JSON only, matching this exact schema: {"questions":[{"question":"...","options":["..."],"explanation":"...","answer":"..."}]}. If no question is detected, return {"questions":[]}.'
     ].join(" ");
 
+    const maxOutputTokens = req.body?.firstOnly ? 768 : 1200;
     let questions = [];
-    if (isVercel) {
+    if (isVercel && base64Image) {
       const cloudPrompt = `${baseRules}\nRead the visible questions, options, ordering steps, and any diagrams, trees, charts, code panes, or figures from the screenshot and accessible webpage text.\nfirstOnly: ${Boolean(req.body?.firstOnly)}\nACCESSIBLE_DOM_TEXT (supporting text; use the screenshot for diagrams, figures, and visual layout):\n${domText}`;
       questions = await generateParsedQuestions({
         contents: [{
           role: "user",
           parts: [
             { text: cloudPrompt },
-            { inlineData: { mimeType, data: match[2] } }
+            { inlineData: { mimeType, data: base64Image } }
           ]
         }],
-        generationConfig: { responseMimeType: "application/json", temperature: 0 }
+        generationConfig: { responseMimeType: "application/json", temperature: 0, maxOutputTokens }
       });
     } else if (ocrText || domText) {
-      const textPrompt = `${baseRules}\nExtract the visible questions from the supplied OCR and optional accessible webpage text.\nfirstOnly: ${Boolean(req.body?.firstOnly)}\nOCR_TEXT:\n${ocrText}\nACCESSIBLE_DOM_TEXT (secondary evidence; prefer visible question context):\n${domText}`;
+      const textPrompt = `${baseRules}\nExtract the visible questions from the supplied text.\nfirstOnly: ${Boolean(req.body?.firstOnly)}\n${ocrText ? `OCR_TEXT:\n${ocrText}\n` : ""}ACCESSIBLE_DOM_TEXT:\n${domText}`;
       questions = await generateParsedQuestions({
         contents: [{ role: "user", parts: [{ text: textPrompt }] }],
-        generationConfig: { responseMimeType: "application/json", temperature: 0 }
+        generationConfig: { responseMimeType: "application/json", temperature: 0, maxOutputTokens }
       });
     }
 

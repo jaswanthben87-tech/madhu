@@ -201,28 +201,54 @@
     return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   }
 
+  function hasVisualQuestionMedia() {
+    try {
+      for (const el of document.querySelectorAll("img, svg, canvas, iframe, math")) {
+        if (el.closest("#ask-gemini-autoscan-host, header, nav, footer")) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width >= 72 && rect.height >= 48 && rect.bottom > 0 && rect.top < innerHeight) {
+          return true;
+        }
+      }
+    } catch {}
+    return false;
+  }
+
   async function requestScan(screenshot) {
     ensurePanel(); if (settingsOpen) void toggleSettings(false); panelHidden=false; setHostDisplay(true); if(busy)return; busy=true; minimized=false; $(".panel").classList.remove("collapsed"); $("#min").textContent="−"; $("#again").disabled=true; $("#results").replaceChildren();
     try {
-      if(!screenshot) {
-        setStatus("Capturing visible page…",true);
+      const domText = extractRelevantDomText();
+      const firstOnly = $("#firstOnly").checked;
+      const canTryTextOnly = domText.length >= 40 && !hasVisualQuestionMedia();
+
+      if (canTryTextOnly) {
+        setStatus("Generating answer with Gemini…", true);
+        const fastData = await chrome.runtime.sendMessage({ type: "AUTOSCAN_PROCESS", server: currentServer, domText, firstOnly });
+        if (fastData?.ok) {
+          render(fastData.result);
+          return;
+        }
+        if (fastData?.status && fastData.status !== 422) {
+          throw new Error(fastData.error || "Backend request failed.");
+        }
+      }
+
+      if (!screenshot) {
+        setStatus("Capturing visible page…", true);
         setHostDisplay(false);
         await waitForPaint();
         let response;
         try {
-          response=await chrome.runtime.sendMessage({type:"AUTOSCAN_RECAPTURE"});
+          response = await chrome.runtime.sendMessage({ type: "AUTOSCAN_RECAPTURE" });
         } finally {
-          if(host?.isConnected && !panelHidden) setHostDisplay(true);
+          if (host?.isConnected && !panelHidden) setHostDisplay(true);
         }
-        screenshot=response?.screenshot;
-        if(!screenshot)throw new Error(response?.error||"Could not capture the page. Use Alt+X while the target tab is active.");
+        screenshot = response?.screenshot;
+        if (!screenshot) throw new Error(response?.error || "Could not capture the page. Use Alt+X while the target tab is active.");
       }
-      setStatus("Extracting text locally…",true);
-      const domText=extractRelevantDomText();
-      setStatus("Identifying questions…",true);
-      setStatus("Generating answer with Gemini…",true);
-      const data = await chrome.runtime.sendMessage({type:"AUTOSCAN_PROCESS", server:currentServer, image:screenshot, domText, firstOnly:$("#firstOnly").checked});
-      if(!data?.ok) throw new Error(data?.error || "Backend request failed.");
+      setStatus("Generating answer with Gemini…", true);
+      const data = await chrome.runtime.sendMessage({ type: "AUTOSCAN_PROCESS", server: currentServer, image: screenshot, domText, firstOnly });
+      if (!data?.ok) throw new Error(data?.error || "Backend request failed.");
       render(data.result);
     } catch(e) { showError(formatExtensionError(e, "Unexpected scan error.")); }
   }

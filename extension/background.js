@@ -50,7 +50,11 @@ async function getServerUrl() {
 async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 8000) {
   const response = await fetch(url, { ...options, signal: AbortSignal.timeout(timeoutMs) });
   const data = await response.json().catch(() => ({ error: "Backend returned an unreadable response." }));
-  if (!response.ok) throw new Error(data.error || `Backend request failed (${response.status}).`);
+  if (!response.ok) {
+    const err = new Error(data.error || `Backend request failed (${response.status}).`);
+    err.status = response.status;
+    throw err;
+  }
   return data;
 }
 
@@ -151,17 +155,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     (async () => {
       const serverUrl = await getServerUrl();
       try {
+        const payload = { domText: message.domText || "", firstOnly: Boolean(message.firstOnly) };
+        if (typeof message.image === "string" && message.image) payload.image = message.image;
         const result = await fetchJsonWithTimeout(`${serverUrl}/api/autoscan`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ image: message.image, domText: message.domText || "", firstOnly: Boolean(message.firstOnly) })
+          body: JSON.stringify(payload)
         }, 90000);
         sendResponse({ ok: true, result });
       } catch (e) {
         const msg = e?.name === "TimeoutError" || e?.name === "AbortError"
           ? "Request timed out. Check the backend server and retry."
           : (e?.message || `Cannot reach backend at ${serverUrl}. Check Server Settings.`);
-        sendResponse({ ok: false, error: msg.includes("fetch") ? `Cannot reach the backend at ${serverUrl}. Check Server Settings or your internet connection.` : msg });
+        sendResponse({ ok: false, status: e?.status, error: msg.includes("fetch") ? `Cannot reach the backend at ${serverUrl}. Check Server Settings or your internet connection.` : msg });
       }
     })();
     return true;
