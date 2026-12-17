@@ -211,15 +211,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (typeof message.model === "string" && message.model.trim()) payload.model = message.model.trim();
         if (typeof message.apiKey === "string" && message.apiKey.trim()) payload.apiKey = message.apiKey.trim();
 
-        let serverResponse = null;
-        if (Object.keys(payload).length > 0) {
+        let serverResponse = await fetchServerStatus(targetUrl).catch(() => null);
+        if (Object.keys(payload).length > 0 && serverResponse?.supportsSettingsApi !== false) {
           serverResponse = await fetchJsonWithTimeout(`${targetUrl}/api/settings`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(payload)
           }, 6000);
-        } else {
-          serverResponse = await fetchServerStatus(targetUrl).catch(() => null);
         }
         sendResponse({
           ok: true,
